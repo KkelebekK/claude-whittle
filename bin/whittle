@@ -1,0 +1,55 @@
+#!/bin/sh
+# whittle launcher: runs `python -m whittle "$@"` from a private virtual environment.
+#
+# - WHITTLE_PYTHON: use this interpreter as is (it must already have whittle installed or importable).
+# - otherwise a venv lives at ${WHITTLE_HOME:-$HOME/.whittle}/venv; it is created on first use, whittle is
+#   installed into it from this plugin's root, and Playwright's Chromium is downloaded once. The install is
+#   redone when the plugin root path or its version changes (stamp file next to the venv).
+set -e
+
+# resolve the plugin root (the directory above bin/), following a symlinked launcher
+self="$0"
+while [ -h "$self" ]; do
+    link=$(readlink "$self")
+    case "$link" in
+        /*) self="$link" ;;
+        *) self="$(dirname "$self")/$link" ;;
+    esac
+done
+ROOT=$(cd "$(dirname "$self")/.." && pwd)
+
+if [ -n "${WHITTLE_PYTHON:-}" ]; then
+    exec "$WHITTLE_PYTHON" -m whittle "$@"
+fi
+
+HOME_DIR="${WHITTLE_HOME:-$HOME/.whittle}"
+VENV="$HOME_DIR/venv"
+PY="$VENV/bin/python"
+STAMP="$HOME_DIR/install.stamp"
+VERSION=$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$ROOT/pyproject.toml" | head -n 1)
+WANT="$ROOT $VERSION"
+
+if [ ! -x "$PY" ]; then
+    BASE="${WHITTLE_BASE_PYTHON:-python3}"
+    if ! "$BASE" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+        echo "whittle: needs Python 3.10+ (set WHITTLE_BASE_PYTHON to a suitable interpreter)" >&2
+        exit 1
+    fi
+    mkdir -p "$HOME_DIR"
+    echo "whittle: creating virtual environment in $VENV" >&2
+    "$BASE" -m venv "$VENV"
+fi
+
+if [ ! -f "$STAMP" ] || [ "$(cat "$STAMP")" != "$WANT" ]; then
+    echo "whittle: installing from $ROOT" >&2
+    "$PY" -m pip install --quiet --upgrade pip >&2
+    "$PY" -m pip install --quiet "$ROOT" >&2
+    if [ ! -f "$HOME_DIR/chromium.stamp" ]; then
+        echo "whittle: downloading headless Chromium for rendering (once)" >&2
+        "$PY" -m playwright install chromium >&2
+        touch "$HOME_DIR/chromium.stamp"
+    fi
+    printf '%s' "$WANT" > "$STAMP"
+fi
+
+exec "$PY" -m whittle "$@"

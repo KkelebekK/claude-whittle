@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "whittle"
+version = "0.1.0"
+description = "Sculpt game-ready 3D models from code (SDF -> GLB with LODs, baked textures, rig and animation), with a Claude builder / judge-panel loop."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "whittle/vendor/LICENSE-three.md"]
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "scikit-image>=0.22",
+    "xatlas>=0.0.9",
+    "pillow>=10.0",
+    "fast-simplification>=0.1.7",
+    "playwright>=1.40",
+]
+
+[project.scripts]
+whittle = "whittle.__main__:main"
+
+[tool.setuptools]
+packages = ["whittle", "whittle.studio"]
+
+[tool.setuptools.package-data]
+whittle = ["MODEL_API.md", "web/*", "vendor/*", "vendor/**/*"]

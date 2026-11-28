@@ -1,0 +1,18 @@
+{
+  "name": "whittle",
+  "version": "0.1.0",
+  "description": "Claude whittles game-ready 3D models from code: SDF sculpting compiled to GLB with LODs, baked textures and optional rig + animation, refined in a builder / blind judge-panel loop.",
+  "author": {
+    "name": "whittle contributors"
+  },
+  "keywords": [
+    "3d",
+    "sdf",
+    "glb",
+    "gltf",
+    "game-assets",
+    "procedural",
+    "modeling"
+  ],
+  "license": "MIT"
+}

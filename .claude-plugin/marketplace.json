@@ -1,0 +1,16 @@
+{
+  "name": "whittle",
+  "owner": {
+    "name": "whittle contributors"
+  },
+  "metadata": {
+    "description": "whittle: game-ready 3D models from code, as a Claude Code plugin."
+  },
+  "plugins": [
+    {
+      "name": "whittle",
+      "source": "./",
+      "description": "Claude whittles game-ready 3D models from code: SDF sculpting compiled to GLB, refined by a blind judge-panel loop."
+    }
+  ]
+}
