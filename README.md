@@ -42,14 +42,14 @@ The painted row of each example's check sheet, built at `final` quality straight
 ## Install
 
 As a Claude Code plugin: the repository is its own plugin marketplace, so add it with
-`/plugin marketplace add <owner>/<repo>` (or a local path to a clone), then `/plugin install whittle@whittle`. The skill calls the bundled launcher `bin/whittle`, which creates a virtual environment in
+`/plugin marketplace add KkelebekK/claude-whittle` (or a local path to a clone), then `/plugin install whittle@whittle`. The skill calls the bundled launcher `bin/whittle`, which creates a virtual environment in
 `~/.whittle/venv` on first use (override with `WHITTLE_HOME`, or set `WHITTLE_PYTHON` to use your own interpreter),
 installs whittle into it and downloads Chromium once.
 
 As a plain Python package:
 
 ```bash
-git clone <repo> whittle && cd whittle
+git clone https://github.com/KkelebekK/claude-whittle.git whittle && cd whittle
 python3 -m venv .venv && . .venv/bin/activate
 pip install -e .
 python -m playwright install chromium
