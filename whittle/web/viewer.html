@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>whittle viewer</title>
+<script type="importmap">{"imports":{"three":"./_web/three.module.min.js"}}</script>
+<style>
+:root{--bg:#e9e6e0;--panel:rgba(255,255,255,.86);--text:#222;--accent:#c2561b}
+html,body{margin:0;height:100%;background:var(--bg);font:14px/1.3 system-ui,-apple-system,sans-serif;color:var(--text);overflow:hidden}
+#c{display:block;width:100vw;height:100vh}
+#top{position:fixed;left:12px;top:12px;display:flex;flex-wrap:wrap;gap:6px;max-width:calc(100vw - 24px)}
+.grp{display:flex;background:var(--panel);border-radius:8px;padding:3px;gap:2px;box-shadow:0 1px 4px rgba(0,0,0,.12)}
+button{border:0;background:transparent;padding:6px 10px;border-radius:6px;font:inherit;cursor:pointer;color:inherit}
+button.on{background:var(--accent);color:#fff}
+button:disabled{opacity:.35;cursor:default}
+#animbar{position:fixed;left:12px;top:56px;display:flex;flex-wrap:wrap;gap:6px;max-width:calc(100vw - 24px)}
+#animbar[hidden]{display:none}
+#info{position:fixed;left:12px;bottom:12px;background:var(--panel);border-radius:8px;padding:8px 10px;max-width:calc(100vw - 48px);white-space:pre-wrap}
+</style></head>
+<body>
+<canvas id="c"></canvas>
+<div id="top">
+  <div class="grp" id="lod"></div>
+  <div class="grp" id="mode"></div>
+  <div class="grp"><button id="turntable">Turntable</button></div>
+</div>
+<div id="animbar" hidden>
+  <div class="grp" id="anim"></div>
+  <div class="grp"><button id="play">Pause</button></div>
+  <div class="grp" id="speed"></div>
+  <div class="grp"><button id="bones">Bones</button></div>
+</div>
+<div id="info">loading…</div>
+<script type="module">
+import { THREE, loadGlb, setupModes, setupScene, frame } from './_web/scene.js';
+import { OrbitControls } from './_web/jsm/controls/OrbitControls.js';
+
+const canvas = document.getElementById('c');
+const r = new THREE.WebGLRenderer({ canvas, antialias: true });
+r.setPixelRatio(Math.min(devicePixelRatio, 2));
+const s = setupScene(r);
+const cam = new THREE.PerspectiveCamera(30, 1, 0.001, 100);
+const controls = new OrbitControls(cam, canvas);
+controls.enableDamping = true;
+let metrics = {}, extra = null, group = null, mode = 'painted', turntable = false, first = true, lastY = null, lastFile = null;
+// animation state (kept across LOD switches)
+let mixer = null, action = null, clipName = null, speed = 1, paused = false, showBones = false, skelHelper = null, jointDots = null, clips = [];
+const clock = new THREE.Clock();
+try { metrics = await (await fetch('metrics.json')).json(); } catch (e) {}
+try { const q = await fetch('extra.json'); if (q.ok) extra = await q.json(); } catch (e) {}
+const LODS = [['LOD0', 'model.glb'], ['LOD1', 'model_lod1.glb'], ['LOD2', 'model_lod2.glb']];
+const MODES = [['painted', 'Painted'], ['clay', 'Clay'], ['wire', 'Wire'], ['silhouette', 'Silhouette']];
+const lodDiv = document.getElementById('lod'), modeDiv = document.getElementById('mode');
+const lodFiles = (metrics.lod || []).map(l => l.file);
+LODS.forEach(([name, file], i) => {
+  const b = document.createElement('button'); b.textContent = name; b.dataset.file = file;
+  if (i > 0 && !lodFiles.includes(file)) b.disabled = true;
+  b.onclick = () => load(file, i === 0 ? extra : null);
+  lodDiv.appendChild(b);
+});
+MODES.forEach(([k, name]) => {
+  const b = document.createElement('button'); b.textContent = name; b.dataset.mode = k;
+  b.onclick = () => pickMode(k); modeDiv.appendChild(b);
+});
+document.getElementById('turntable').onclick = (e) => { turntable = !turntable; e.target.classList.toggle('on', turntable); };
+const animDiv = document.getElementById('anim'), speedDiv = document.getElementById('speed');
+[0.25, 0.5, 1, 2].forEach(h => {
+  const b = document.createElement('button'); b.textContent = `${h}×`; b.dataset.speed = h;
+  b.onclick = () => pickSpeed(h); speedDiv.appendChild(b);
+});
+document.getElementById('play').onclick = () => togglePause();
+document.getElementById('bones').onclick = () => pickBones(!showBones);
+function pickSpeed(h) {
+  speed = h;
+  for (const b of speedDiv.children) b.classList.toggle('on', Number(b.dataset.speed) === h);
+  if (mixer) mixer.timeScale = speed;
+}
+function togglePause(p = !paused) {
+  paused = p;
+  document.getElementById('play').textContent = paused ? 'Play' : 'Pause';
+  document.getElementById('play').classList.toggle('on', paused);
+}
+function pickBones(v) {
+  showBones = v;
+  document.getElementById('bones').classList.toggle('on', v);
+  if (skelHelper) skelHelper.visible = v;
+  if (jointDots) jointDots.visible = v;
+}
+function backToRest() {
+  if (!group || !group.userData.rest) return;
+  for (const [b, p, q, sc] of group.userData.rest) { b.position.copy(p); b.quaternion.copy(q); b.scale.copy(sc); }
+}
+function playClip(name, t = 0) {
+  clipName = name;
+  for (const b of animDiv.children) b.classList.toggle('on', (b.dataset.clip || null) === name);
+  if (!mixer) return;
+  mixer.stopAllAction();
+  action = null;
+  backToRest();
+  const clip = clips.find(c => c.name === name);
+  if (clip) {
+    action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopRepeat); action.reset(); action.play();
+    mixer.setTime(t % clip.duration);
+  }
+  writeInfo();
+}
+function setupAnim(y) {
+  if (skelHelper) { s.scene.remove(skelHelper); skelHelper.dispose(); skelHelper = null; }
+  if (jointDots) { s.scene.remove(jointDots); jointDots.geometry.dispose(); jointDots = null; }
+  if (mixer) mixer.stopAllAction();
+  mixer = null; action = null;
+  clips = y.animations || [];
+  const bar = document.getElementById('animbar');
+  if (!group.userData.skeleton) { bar.hidden = true; return; }
+  bar.hidden = false;
+  mixer = new THREE.AnimationMixer(group.userData.root);
+  mixer.timeScale = speed;
+  skelHelper = new THREE.SkeletonHelper(group.userData.root);
+  skelHelper.material.depthTest = false; skelHelper.material.transparent = true; skelHelper.renderOrder = 999;
+  // joint dots (SkeletonHelper only draws parent-child lines; root and tip joints should show too)
+  const bones = group.userData.skeleton.bones;
+  jointDots = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(bones.length * 3), 3)),
+    new THREE.PointsMaterial({ color: 0xff2d6f, size: 7, sizeAttenuation: false, depthTest: false, transparent: true }));
+  jointDots.renderOrder = 1000; jointDots.frustumCulled = false;
+  jointDots.userData.bones = bones;
+  jointDots.visible = showBones;
+  s.scene.add(jointDots);
+  skelHelper.visible = showBones;
+  s.scene.add(skelHelper);
+  if (!animDiv.children.length) {
+    for (const name of [null, ...clips.map(c => c.name)]) {
+      const b = document.createElement('button'); b.textContent = name === null ? 'Rest' : name;
+      if (name !== null) b.dataset.clip = name;
+      b.onclick = () => { playClip(name); togglePause(false); };
+      animDiv.appendChild(b);
+    }
+    pickSpeed(speed);
+  }
+}
+function pickMode(k) {
+  mode = k;
+  for (const b of modeDiv.children) b.classList.toggle('on', b.dataset.mode === k);
+  if (group) group.userData.mode(k);
+  const white = k === 'silhouette';
+  r.setClearColor(white ? 0xffffff : 0xe9e6e0, 1);
+  s.ground.visible = !white;
+}
+async function load(file, extraData) {
+  for (const b of lodDiv.children) b.classList.toggle('on', b.dataset.file === file);
+  const y = await loadGlb(file);
+  const t0 = action ? action.time : 0;
+  const rotY = group ? group.rotation.y : 0;
+  if (group) s.scene.remove(group);
+  group = setupModes(y, extraData);
+  group.rotation.y = rotY;
+  s.scene.add(group);
+  pickMode(mode);
+  setupAnim(y);
+  if (mixer && clipName === null && first && clips.length) clipName = clips[0].name;   // first clip plays on first open
+  if (mixer) playClip(clipName, t0);
+  const box = new THREE.Box3().setFromObject(group.userData.modes.silhouette[0]);
+  const { c, r: R } = frame(s, box);
+  if (first) {
+    controls.target.copy(c);
+    cam.position.copy(c).add(new THREE.Vector3(R * 1.2, R * 0.6, R * 3.4));
+    cam.near = R * 0.02; cam.far = R * 40; cam.updateProjectionMatrix();
+    s.key.position.copy(c).add(new THREE.Vector3(-R * 2, R * 4, R * 3)); s.key.target.position.copy(c);
+    s.rim.position.copy(c).add(new THREE.Vector3(R * 2, R * 2, -R * 4)); s.rim.target.position.copy(c);
+    first = false;
+  }
+  lastY = y; lastFile = file;
+  writeInfo();
+}
+function writeInfo() {
+  if (!lastY) return;
+  const y = lastY, file = lastFile;
+  const tris = y.model.geometry.index.count / 3;
+  const L = metrics.lod ? metrics.lod.find(l => l.file === file) : null;
+  const rig = y.extras.rig;
+  document.getElementById('info').textContent =
+    `${metrics.name || 'model'} · ${file} · ${tris.toLocaleString('en')} triangles · quality: ${metrics.quality || '?'}` +
+    (L && L.texture ? ` · texture ${L.texture}²` : '') +
+    (rig ? ` · ${rig.bones.length} bones · clip: ${clipName || 'rest'}` : '') +
+    ((metrics.warnings || []).length ? `\nwarning: ${metrics.warnings.join(' | ')}` : '');
+}
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+await load('model.glb', extra);
+window.whittleCamera = (x, y, z, tx, ty, tz) => { cam.position.set(x, y, z); controls.target.set(tx, ty, tz); controls.update(); };
+window.whittleGroup = () => group;
+// headless checks: window.whittleAnim.frame('Bite', 0.4) freezes that pose
+window.whittleAnim = {
+  names: () => clips.map(c => c.name),
+  duration: (name) => { const c = clips.find(k => k.name === name); return c ? c.duration : null; },
+  play: (name) => { playClip(name); togglePause(false); },
+  frame: (name, t) => { playClip(name, 0); const c = clips.find(k => k.name === name); if (mixer && c) mixer.setTime(Math.min(t, c.duration - 1e-4)); togglePause(true); group.userData.updatePose && group.userData.updatePose(); },
+  speed: (h) => pickSpeed(h),
+  bones: (v) => pickBones(!!v),
+  state: () => ({ name: clipName, t: action ? action.time : 0, paused, speed, bones: showBones }),
+};
+window.whittleReady = true;
+r.setAnimationLoop(() => {
+  const dt = clock.getDelta();
+  if (mixer && !paused) mixer.update(Math.min(dt, 0.1));
+  if (turntable && group) group.rotation.y += 0.008;
+  if (jointDots && jointDots.visible) {
+    group.updateMatrixWorld(true);
+    const p = jointDots.geometry.attributes.position, v = new THREE.Vector3();
+    jointDots.userData.bones.forEach((b, i) => { b.getWorldPosition(v); p.setXYZ(i, v.x, v.y, v.z); });
+    p.needsUpdate = true;
+  }
+  controls.update();
+  r.render(s.scene, cam);
+});
+</script>
+</body></html>

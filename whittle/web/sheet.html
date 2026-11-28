@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>whittle check sheet</title>
+<script type="importmap">{"imports":{"three":"./three.module.min.js"}}</script>
+<style>html,body{margin:0;background:#fff}</style></head>
+<body>
+<script type="module">
+import { THREE, loadGlb, setupModes, setupScene, frame, viewFrom } from './scene.js';
+
+const ANGLES = [0, -45, 45, 90, 180];   // front, 3/4 left, 3/4 right, side (right), back
+
+window.drawSheet = async function (o) {
+  // o: {glb, glbCompare (optional), extra, cell, closeups, anim}
+  const H = o.cell || 520;
+  const W = H * 5, Y = H * 3;
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = Y;
+  document.body.appendChild(canvas);
+  const r = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  r.setPixelRatio(1);
+  r.setSize(W, Y, false);
+  r.setScissorTest(true);
+  const s = setupScene(r);
+  const y = await loadGlb(o.glb);
+  const group = setupModes(y, o.extra);
+  s.scene.add(group);
+  const box = new THREE.Box3().setFromObject(group.userData.modes.silhouette[0]);
+  const { c, r: R } = frame(s, box);
+  const size = box.getSize(new THREE.Vector3());
+  // orthographic frame that fits at every angle (horizontal diagonal + height)
+  const horiz = Math.hypot(size.x, size.z);
+  const half = Math.max(horiz, size.y) * 0.5 * 1.08;
+  const cam = new THREE.OrthographicCamera(-half, half, half, -half, R * 0.1, R * 10);
+  const rows = [['painted', 12, 0xe9e6e0], ['clay', 12, 0xd9dde2], ['silhouette', 0, 0xffffff]];
+  for (let si = 0; si < 3; si++) {
+    const [mode, elev, bg] = rows[si];
+    group.userData.mode(mode);
+    s.ground.visible = mode !== 'silhouette';
+    s.hemi.visible = s.key.visible = s.rim.visible = mode !== 'silhouette';
+    for (let ci = 0; ci < 5; ci++) {
+      const x = ci * H, yy = (2 - si) * H;
+      r.setViewport(x, yy, H, H); r.setScissor(x, yy, H, H);
+      r.setClearColor(bg, 1);
+      viewFrom(s, cam, c, R, ANGLES[ci], elev);
+      cam.updateProjectionMatrix();
+      r.render(s.scene, cam);
+    }
+  }
+  const primary = canvas.toDataURL('image/png');
+  // closeup band: magnified painted views so surface detail (serrated edges, tufts, painted tone) is readable
+  let closeups = null;
+  if (o.closeups && o.closeups.length) {
+    const n = o.closeups.length, Hc = Math.round(H * 1.3), Wp = Math.floor(W / n);
+    r.setSize(W, Hc, false);
+    group.userData.mode('painted');
+    s.ground.visible = true;
+    s.hemi.visible = s.key.visible = s.rim.visible = true;
+    r.setViewport(0, 0, W, Hc); r.setScissor(0, 0, W, Hc);
+    r.setClearColor(0xe9e6e0, 1); r.clear();
+    for (let i = 0; i < n; i++) {
+      const e = o.closeups[i], asp = Wp / Hc, rad = e.radius;
+      const cam2 = new THREE.OrthographicCamera(-rad * asp, rad * asp, rad, -rad, R * 0.1, R * 10);
+      r.setViewport(i * Wp, 0, Wp, Hc); r.setScissor(i * Wp, 0, Wp, Hc);
+      r.setClearColor(0xe9e6e0, 1);
+      viewFrom(s, cam2, new THREE.Vector3(e.center[0], e.center[1], e.center[2]), R, e.azimuth, e.height);
+      cam2.updateProjectionMatrix();
+      r.render(s.scene, cam2);
+    }
+    closeups = canvas.toDataURL('image/png');
+    r.setSize(W, Y, false);
+  }
+  let compare = null, g2 = null;
+  if (o.glbCompare) {
+    // LOD comparison: same camera, silhouette row only
+    const y2 = await loadGlb(o.glbCompare);
+    g2 = setupModes(y2, null);
+    group.visible = false;
+    s.scene.add(g2); g2.userData.mode('silhouette');
+    s.ground.visible = false;
+    r.setViewport(0, 0, W, Y); r.setScissor(0, 0, W, Y);
+    r.setClearColor(0xffffff, 1); r.clear();
+    for (let ci = 0; ci < 5; ci++) {
+      const x = ci * H;
+      r.setViewport(x, 0, H, H); r.setScissor(x, 0, H, H);
+      viewFrom(s, cam, c, R, ANGLES[ci], 0);
+      r.render(s.scene, cam);
+    }
+    compare = canvas.toDataURL('image/png');
+  }
+  // animation band (rigged models only): one row per clip, columns are frames across the clip
+  let anim = null;
+  const clips = (o.anim || []).map(a => [a, y.animations.find(c => c.name === a.name)]).filter(x => x[1]);
+  if (clips.length && group.userData.skeleton) {
+    if (g2) g2.visible = false;
+    group.visible = true;
+    group.userData.mode('painted');
+    s.ground.visible = true;
+    s.hemi.visible = s.key.visible = s.rim.visible = true;
+    const mixer = new THREE.AnimationMixer(group.userData.root);
+    const sil = group.userData.modes.silhouette[0];
+    const pose = (clip, t) => {
+      mixer.stopAllAction();
+      const e = mixer.clipAction(clip);
+      e.reset(); e.setLoop(THREE.LoopOnce); e.clampWhenFinished = true; e.play();
+      mixer.setTime(Math.min(t, clip.duration));
+      group.userData.updatePose();
+    };
+    // framing: union of every frame's bounds (so jumps and an opening lid still fit)
+    const boxA = new THREE.Box3();
+    for (const [a, clip] of clips) for (const t of a.times) {
+      pose(clip, t); sil.computeBoundingBox(); boxA.union(sil.boundingBox);
+    }
+    const ca = boxA.getCenter(new THREE.Vector3()), ba = boxA.getSize(new THREE.Vector3());
+    const nF = Math.max(...clips.map(([a]) => a.times.length));
+    const Wc = Math.floor(W / nF), Hc = Wc, Ha = Hc * clips.length;
+    const ha = Math.max(Math.hypot(ba.x, ba.z), ba.y) * 0.5 * 1.04;
+    const camA = new THREE.OrthographicCamera(-ha, ha, ha, -ha, R * 0.1, R * 10);
+    r.setSize(W, Ha, false);
+    r.setViewport(0, 0, W, Ha); r.setScissor(0, 0, W, Ha);
+    r.setClearColor(0xe9e6e0, 1); r.clear();
+    clips.forEach(([a, clip], i) => {
+      a.times.forEach((t, j) => {
+        pose(clip, t);
+        const x = j * Wc, yy = Ha - (i + 1) * Hc;
+        r.setViewport(x, yy, Wc, Hc); r.setScissor(x, yy, Wc, Hc);
+        r.setClearColor(0xe9e6e0, 1);
+        viewFrom(s, camA, ca, R, -35, 14);
+        camA.updateProjectionMatrix();
+        r.render(s.scene, camA);
+      });
+    });
+    anim = canvas.toDataURL('image/png');
+    mixer.stopAllAction();
+  }
+  return { primary, compare, closeups, anim, H };
+};
+window.sheetReady = true;
+</script>
+</body></html>
