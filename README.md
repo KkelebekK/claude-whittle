@@ -20,16 +20,15 @@ with a bite animation" is enough to get going.
 The painted row of each example's check sheet, built at `final` quality straight from `examples/`:
 
 ![fox](docs/images/fox.png)
-`examples/fox.py`: organic, toon outline, thin whiskers
-
-![painted fox](docs/images/fox_painted.png)
-`examples/fox_painted.py`: serrated paint borders, fur tufts, painted tone
+`examples/fox.py`: organic, toon outline, thin whiskers; the best checkpoint of a 14-checkpoint loop.
+`examples/fox_painted.py` adds serrated paint borders, fur tufts and a painted tone to it.
 
 ![chest](docs/images/chest.png)
 `examples/chest.py`: hard surface, plates, rivets, wood grain
 
 ![mimic](docs/images/mimic.png)
-`examples/mimic.py`: rigged, idle / walk / bite clips
+`examples/mimic.py`: rigged, idle / walk / bite clips; the result of a 15-checkpoint loop from a short brief (a `final`
+build takes 5-6 minutes and about 4 GB). `examples/mimic_simple.py` is a short rigged mimic to learn from.
 
 ## Requirements
 
@@ -172,7 +171,7 @@ The machine must stay awake for the whole run; peak memory for a final build is 
 whittle/            library + compiler (shapes, hard surface, surface paint, rig, meshing, baking, GLB, check sheet)
 whittle/studio/     the builder / judge panel / referee loop and the concept round
 whittle/web/        viewer and sheet renderer pages; whittle/vendor/ holds three.js r160 (MIT, see LICENSE-three.md)
-examples/           fox, painted fox, chest, mimic
+examples/           fox, painted fox, chest, mimic, simple mimic
 skills/whittle/     the Claude Code skill; .claude-plugin/ the plugin manifest; bin/whittle the launcher
 tests/              python tests/test_rig.py, python tests/test_studio.py
 ```

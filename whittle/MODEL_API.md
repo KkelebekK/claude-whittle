@@ -11,7 +11,8 @@ python -m whittle build model.py --output out/ --quality final   # full (~30-90 
 After every round look at `out/sheet.png` (5 views x painted/clay/silhouette) and read `warnings`/`errors` in
 `out/metrics.json`. Full examples: `examples/fox.py` (organic, toon, whiskers as `thin`), `examples/fox_painted.py`
 (hand-painted look: serrated paint borders, fur tufts, painted tone), `examples/chest.py` (hard surface: plate,
-groove, rivets) and `examples/mimic.py` (rig + animation: see **Rig and animation** below).
+groove, rivets), `examples/mimic_simple.py` (rig + animation: see **Rig and animation** below) and
+`examples/mimic.py` (a long loop's result: the same techniques at full detail).
 
 ## Coordinates and units
 - Units are **meters**. **+Y up, +Z front** (the model faces +Z), X is sideways. The model sits on the **y = 0 floor**.
@@ -284,7 +285,7 @@ tufts and tone read here). Default: top-front (3/4 left), middle (3/4 right), bo
 Putting a rig on an existing model takes three steps: **label the parts with bones**, **define the bones**, **write the
 clips**. The shape does not change; a glTF skin + animations go into the GLB (LOD1-2 bound to the same rig), an
 **animation** band is added below `sheet.png` (one row per clip, 6 frames across the clip, 3/4 left), and `viewer.html` gets
-clip buttons, speed, Stop/Play and Bones. Full example: `examples/mimic.py` (lid, body, 5-bone tongue, 3 clips).
+clip buttons, speed, Stop/Play and Bones. Full example: `examples/mimic_simple.py` (lid, body, 5-bone tongue, 3 clips).
 
 ### 1. Label: `part.bone(...)`
 ```python
@@ -357,7 +358,7 @@ bite = Animation("Bite", 1.2, {
 - Parts that must move separately (lid/body, jaw, wings) must be **a few mm apart at rest** and touch only at the joint
   (hinge, shoulder). Every place they touch (a plate band, a tooth tip, the edge the tongue rests on) stretches when it opens.
   The inner edge of the seam must not touch either: on a hinged lid tilt the top of the back wall a few degrees
-  (`examples/mimic.py`).
+  (`examples/mimic_simple.py`).
 - In the animation band of `sheet.png` check whether a part passes through the body (tongue through the lid, lid through the
   body).
 - The viewer works headless: `window.whittleAnim.frame("Bite", 0.45)` freezes a pose; `python -m whittle verify` tries the
